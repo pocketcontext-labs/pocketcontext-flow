@@ -364,7 +364,7 @@ pre.code-box {
   .card { padding: 14px; }
   .topbar { padding: 12px; gap: 12px; }
   .brand-group { width: 100%; }
-  .nav-tabs { order: 1; width: 100%; }
+  .nav-tabs { width: 100%; }
   .nav-tab { flex: 1; justify-content: center; }
   .actions { margin-left: auto; }
 }
