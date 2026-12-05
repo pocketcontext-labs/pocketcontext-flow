@@ -345,3 +345,26 @@ pre.code-box {
   flex-direction: column;
   gap: 12px;
 }
+
+.graph-wrap svg { margin-inline: auto; }
+.graph-wrap g > text[text-anchor="middle"] {
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+
+.card { min-width: 0; overflow-wrap: anywhere; }
+.card-header { flex-wrap: wrap; }
+.logo-mark { flex: none; }
+.modal-box { max-height: calc(100dvh - 32px); overflow-y: auto; }
+
+@media (max-width: 640px) {
+  .container { padding: 14px 12px 32px; gap: 12px; }
+  .card { padding: 14px; }
+  .topbar { padding: 12px; gap: 12px; }
+  .brand-group { width: 100%; }
+  .nav-tabs { order: 1; width: 100%; }
+  .nav-tab { flex: 1; justify-content: center; }
+  .actions { margin-left: auto; }
+}
