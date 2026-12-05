@@ -1,0 +1,10 @@
+bin/
+.flow-data/
+.local-data/
+ui/node_modules/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.key
+.env
