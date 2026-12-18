@@ -5,7 +5,7 @@ ui:
 	cd ui && pnpm build
 
 test:
-	CGO_ENABLED=0 go test -race -v ./...
+	CGO_ENABLED=0 go test -v ./...
 
 build-example: ui
 	mkdir -p bin

@@ -71,6 +71,7 @@ export interface CronView {
   timezone?: string;
   label: string;
   description?: string;
+  drop_setup_url?: string;
 }
 
 export interface AppInfo {
@@ -81,9 +82,17 @@ export interface AppInfo {
   local: boolean;
   origin: string;
   owner_email: string;
+  manage_url?: string;
+  support_url?: string;
+  drop_schedules_url?: string;
   graph_version: string;
   workflow: WorkflowDef;
-  manual?: { label: string; description?: string; example_json?: string };
+  manual?: {
+    label: string;
+    description?: string;
+    example_json?: string;
+    examples?: { label: string; description?: string; input_json: string }[];
+  };
   webhooks: WebhookView[];
   crons: CronView[];
   secrets: SecretView[];

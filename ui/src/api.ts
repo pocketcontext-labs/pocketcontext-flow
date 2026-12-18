@@ -20,10 +20,22 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T;
 }
 
+export interface AuthState {
+  authenticated: boolean;
+  local: boolean;
+  email: string;
+  owner_hint: string;
+  app_name?: string;
+  sso_enabled?: boolean;
+  sso_path?: string;
+}
+
 export const api = {
-  authState: () => req<{ authenticated: boolean; local: boolean; email: string; owner_hint: string }>('/auth/state'),
+  authState: () => req<AuthState>('/auth/state'),
   sendCode: () => req<{ ok: boolean; owner_hint: string }>('/auth/send', { method: 'POST', body: '{}' }),
   verifyCode: (code: string) => req<{ ok: boolean; email: string }>('/auth/verify', { method: 'POST', body: JSON.stringify({ code }) }),
+  completeDropSSO: (code: string, state: string, path = '/api/drop/sign-in') =>
+    req<{ ok: boolean; email: string }>(path, { method: 'POST', body: JSON.stringify({ code, state }) }),
   logout: () => req<{ ok: boolean }>('/auth/logout', { method: 'POST', body: '{}' }),
 
   getApp: () => req<import('./types').AppInfo>('/api/v1/app'),
@@ -67,5 +79,8 @@ export const api = {
   disconnectOAuth: (id: string) =>
     req<{ ok: boolean }>(`/api/v1/oauth/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
-  createMCPToken: () => req<{ token: string }>('/api/v1/mcp-token', { method: 'POST', body: '{}' }),
+  listMCPConnections: () =>
+    req<{ connections: { id: string; name: string; created: number; expires: number }[] }>('/api/v1/mcp/connections'),
+  revokeMCPConnection: (id: string) =>
+    req<{ ok: boolean; revoked: boolean }>(`/api/v1/mcp/connections/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

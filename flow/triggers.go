@@ -37,11 +37,19 @@ type CronTrigger struct {
 	InputJSON   string `json:"input_json,omitempty"`
 }
 
-// ManualTrigger allows the owner to start a run from the Activity UI.
-type ManualTrigger struct {
+// ManualExample provides a named sample JSON input shown as a preset in the Run Now dialog.
+type ManualExample struct {
 	Label       string `json:"label"`
 	Description string `json:"description,omitempty"`
-	ExampleJSON string `json:"example_json,omitempty"`
+	InputJSON   string `json:"input_json"`
+}
+
+// ManualTrigger allows the owner to start a run from the Activity UI.
+type ManualTrigger struct {
+	Label       string          `json:"label"`
+	Description string          `json:"description,omitempty"`
+	ExampleJSON string          `json:"example_json,omitempty"`
+	Examples    []ManualExample `json:"examples,omitempty"`
 }
 
 // VerifyHMACSHA256 returns a standard WebhookVerifier checking hex-encoded

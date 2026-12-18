@@ -56,12 +56,13 @@ func NewTestRuntime(app *App, dataDir string, clk Clock, local bool, ownerEmail,
 		_ = st.Close()
 		return nil, err
 	}
+	auth.appName = app.Name
 	return &TestRuntime{
 		App:         app,
 		Store:       st,
 		Vault:       v,
 		OAuth:       om,
-		HTTPHandler: newHTTPServer(app, eng, auth, app.uiFS, local),
+		HTTPHandler: newHTTPServer(app, eng, auth, app.uiFS, local, "", ""),
 		HookHandler: &dropHookHandler{app: app, eng: eng, token: hookToken},
 		eng:         eng,
 		auth:        auth,
@@ -125,6 +126,25 @@ func (tr *TestRuntime) CreateAuthToken() (string, error) {
 func (tr *TestRuntime) SetSendCodeFunc(fn func(code string) error) {
 	tr.auth.sendCodeFn = func(_ context.Context, code string) error {
 		return fn(code)
+	}
+}
+
+func (tr *TestRuntime) ConfigureIdentityLogin(rawJSON, appID string, httpClient *http.Client) error {
+	idLogin, err := parseDropIdentityLogin(rawJSON, appID, tr.auth.origin)
+	if err != nil {
+		return err
+	}
+	if idLogin != nil && httpClient != nil {
+		idLogin.client = httpClient
+	}
+	tr.auth.identity = idLogin
+	return nil
+}
+
+func (tr *TestRuntime) SetDropLinks(manageURL, supportURL string) {
+	if srv, ok := tr.HTTPHandler.(*httpServer); ok {
+		srv.manageURL = sanitizeExternalHTTPSURL(manageURL)
+		srv.supportURL = sanitizeExternalHTTPSURL(supportURL)
 	}
 }
 

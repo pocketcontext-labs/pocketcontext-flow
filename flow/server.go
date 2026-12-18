@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,15 +17,31 @@ import (
 )
 
 type httpServer struct {
-	app   *App
-	eng   *engine
-	auth  *authManager
-	uiFS  fs.FS
-	local bool
+	app        *App
+	eng        *engine
+	auth       *authManager
+	mcpOAuth   *mcpOAuthServer
+	uiFS       fs.FS
+	local      bool
+	manageURL  string
+	supportURL string
 }
 
-func newHTTPServer(app *App, eng *engine, auth *authManager, uiFS fs.FS, local bool) *httpServer {
-	return &httpServer{app: app, eng: eng, auth: auth, uiFS: uiFS, local: local}
+func newHTTPServer(app *App, eng *engine, auth *authManager, uiFS fs.FS, local bool, manageURL, supportURL string) *httpServer {
+	dataDir := ""
+	if eng != nil && eng.store != nil && eng.store.DBPath() != "" {
+		dataDir = filepath.Dir(eng.store.DBPath())
+	}
+	return &httpServer{
+		app:        app,
+		eng:        eng,
+		auth:       auth,
+		mcpOAuth:   newMCPOAuthServer(dataDir),
+		uiFS:       uiFS,
+		local:      local,
+		manageURL:  manageURL,
+		supportURL: supportURL,
+	}
 }
 
 func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,6 +81,18 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.auth.handleLogout(w, r)
 		return
 	}
+	if p == dropIdentityLoginPath {
+		if r.Method == http.MethodGet {
+			s.auth.handleIdentityLoginBegin(w, r)
+			return
+		}
+		if r.Method == http.MethodPost {
+			s.auth.handleIdentityLoginComplete(w, r)
+			return
+		}
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 
 	// 4. OAuth2 callback (/auth/oauth/{provider}/callback) — validated by CSRF cookie + state
 	if strings.HasPrefix(p, "/auth/oauth/") && strings.HasSuffix(p, "/callback") && r.Method == http.MethodGet {
@@ -71,8 +101,42 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 5. MCP OAuth 2.1 discovery, registration, consent, token, revocation
+	if s.isMCPOAuthRoute(p) {
+		s.handleMCPOAuth(w, r, p)
+		return
+	}
+
+	// === AUTHENTICATED MCP ENDPOINT (OAuth 2.1 Bearer or owner session) ===
+	if p == "/mcp" {
+		w.Header().Set("Cache-Control", "no-store")
+		var email string
+		var ok bool
+		if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
+			tok := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+			if oauthUser, valid := s.mcpOAuth.verifyAccessToken(tok); valid {
+				email, ok = oauthUser, true
+			}
+		}
+		if !ok {
+			email, ok = s.auth.Authenticate(r)
+		}
+		if !ok {
+			origin := s.mcpOrigin(r)
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp", scope="%s"`, origin, mcpOAuthScope))
+			writeMCPOAuthError(w, http.StatusUnauthorized, "invalid_token", "Connect and authorize "+s.app.Name+" first.")
+			return
+		}
+		if !s.auth.checkOrigin(r) {
+			writeError(w, http.StatusForbidden, "Invalid request origin.")
+			return
+		}
+		s.handleMCP(w, r, email)
+		return
+	}
+
 	// === AUTHENTICATED OWNER ZONE ===
-	if strings.HasPrefix(p, "/api/") || p == "/mcp" || strings.HasPrefix(p, "/auth/oauth/") {
+	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/auth/oauth/") {
 		w.Header().Set("Cache-Control", "no-store")
 		email, ok := s.auth.Authenticate(r)
 		if !ok {
@@ -81,10 +145,6 @@ func (s *httpServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.auth.checkOrigin(r) {
 			writeError(w, http.StatusForbidden, "Invalid request origin.")
-			return
-		}
-		if p == "/mcp" {
-			s.handleMCP(w, r)
 			return
 		}
 		if strings.HasPrefix(p, "/auth/oauth/") && strings.HasSuffix(p, "/start") && r.Method == http.MethodGet {
@@ -224,6 +284,20 @@ func (s *httpServer) handleAPI(w http.ResponseWriter, r *http.Request, p, email 
 		pid := strings.TrimPrefix(p, "/api/v1/oauth/")
 		_ = s.eng.oauth.Disconnect(pid)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case p == "/api/v1/mcp/connections" && r.Method == http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"connections": s.mcpOAuth.listConnections()})
+	case strings.HasPrefix(p, "/api/v1/mcp/connections/") && r.Method == http.MethodDelete:
+		id := strings.TrimPrefix(p, "/api/v1/mcp/connections/")
+		ok, err := s.mcpOAuth.revokeConnection(id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if !ok {
+			writeError(w, http.StatusNotFound, "connection not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "revoked": true})
 	case p == "/api/v1/mcp-token" && r.Method == http.MethodPost:
 		tok, err := s.auth.CreateAPIToken()
 		if err != nil {
@@ -276,19 +350,60 @@ func (s *httpServer) apiGetApp(w http.ResponseWriter, r *http.Request, email str
 			"example_json": wh.ExampleJSON,
 		})
 	}
+	manageURL := s.manageURL
+	var dropOrigin, dropAppID string
+	if s.auth.identity != nil {
+		dropOrigin = strings.TrimRight(s.auth.identity.issuer, "/")
+		dropAppID = s.auth.identity.clientID
+	}
+	if manageURL == "" && dropOrigin != "" && dropAppID != "" {
+		manageURL = dropOrigin + "/#/apps/" + dropAppID
+	}
+	dropSchedulesURL := ""
+	if dropOrigin != "" && dropAppID != "" {
+		dropSchedulesURL = dropOrigin + "/#/schedules?app=" + url.QueryEscape(dropAppID)
+	}
+	crons := make([]map[string]any, 0, len(s.app.Crons))
+	for _, c := range s.app.Crons {
+		setupURL := ""
+		if dropOrigin != "" && dropAppID != "" {
+			q := url.Values{
+				"app":  {dropAppID},
+				"new":  {"1"},
+				"name": {c.Label},
+				"job":  {c.ID},
+				"cron": {c.Expr},
+			}
+			if c.Timezone != "" {
+				q.Set("tz", c.Timezone)
+			}
+			setupURL = dropOrigin + "/#/schedules?" + q.Encode()
+		}
+		crons = append(crons, map[string]any{
+			"id":             c.ID,
+			"expr":           c.Expr,
+			"timezone":       c.Timezone,
+			"label":          c.Label,
+			"description":    c.Description,
+			"drop_setup_url": setupURL,
+		})
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"name":          s.app.Name,
-		"slug":          s.app.Slug,
-		"version":       s.app.Version,
-		"description":   s.app.Description,
-		"local":         s.local,
-		"origin":        origin,
-		"owner_email":   email,
-		"graph_version": s.app.Workflow.GraphVersion(),
-		"workflow":      s.app.Workflow,
-		"manual":        s.app.Manual,
-		"webhooks":      webhooks,
-		"crons":         s.app.Crons,
+		"name":               s.app.Name,
+		"slug":               s.app.Slug,
+		"version":            s.app.Version,
+		"description":        s.app.Description,
+		"local":              s.local,
+		"origin":             origin,
+		"owner_email":        email,
+		"manage_url":         manageURL,
+		"support_url":        s.supportURL,
+		"drop_schedules_url": dropSchedulesURL,
+		"graph_version":      s.app.Workflow.GraphVersion(),
+		"workflow":           s.app.Workflow,
+		"manual":             s.app.Manual,
+		"webhooks":           webhooks,
+		"crons":              crons,
 		"secrets":       secretsStatus,
 		"oauth2":        oauthViews,
 		"settings":      s.buildSettingsView(),

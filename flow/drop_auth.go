@@ -25,8 +25,10 @@ type authManager struct {
 	store      *store.Store
 	local      bool
 	localAuth  bool
+	appName    string
 	ownerEmail string
 	origin     string
+	identity   *dropIdentityLogin
 	sendCodeFn func(ctx context.Context, code string) error
 
 	mu     sync.Mutex
@@ -128,12 +130,18 @@ func (a *authManager) checkOrigin(r *http.Request) bool {
 
 func (a *authManager) handleState(w http.ResponseWriter, r *http.Request) {
 	email, ok := a.Authenticate(r)
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"authenticated": ok,
 		"local":         a.local && !a.localAuth,
 		"email":         email,
 		"owner_hint":    maskEmail(a.ownerEmail),
-	})
+		"app_name":      a.appName,
+		"sso_enabled":   a.identity != nil && a.requiresAuth(),
+	}
+	if a.identity != nil && a.requiresAuth() {
+		resp["sso_path"] = dropIdentityLoginPath
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (a *authManager) handleSendCode(w http.ResponseWriter, r *http.Request) {

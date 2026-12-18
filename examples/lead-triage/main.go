@@ -229,13 +229,35 @@ func buildApp() *flow.App {
 
 	app.AddManualTrigger(flow.ManualTrigger{
 		Label:       "Test with a Sample Lead",
-		Description: "Run this automation immediately with a sample inbound lead.",
+		Description: "Pick a sample lead preset or edit the JSON below to run this automation immediately.",
 		ExampleJSON: `{
   "email": "cto@acme.io",
   "company": "Acme Corp",
   "seat_count": 75,
   "message": "Interested in enterprise rollout next quarter"
 }`,
+		Examples: []flow.ManualExample{
+			{
+				Label:       "High-Value Lead",
+				Description: "Scores 110 (≥ 60 threshold) → pauses for human approval, then syncs to CRM.",
+				InputJSON: `{
+  "email": "cto@acme.io",
+  "company": "Acme Corp",
+  "seat_count": 75,
+  "message": "Interested in enterprise rollout next quarter"
+}`,
+			},
+			{
+				Label:       "Standard Lead",
+				Description: "Scores 20 (< 60 threshold) → skips approval and routes to Archive Standard Lead.",
+				InputJSON: `{
+  "email": "mario@gmail.com",
+  "company": "Small Studio",
+  "seat_count": 3,
+  "message": "Just exploring pricing and features"
+}`,
+			},
+		},
 	})
 
 	app.AddWebhook(flow.WebhookTrigger{
@@ -252,8 +274,8 @@ func buildApp() *flow.App {
 		ID:          "daily-check",
 		Expr:        "0 9 * * 1-5",
 		Timezone:    "UTC",
-		Label:       "Weekday Morning Check",
-		Description: "Runs weekday mornings and wakes any delayed follow-ups.",
+		Label:       "Scheduled Wake-Up (Demo Pull Trigger)",
+		Description: "Demonstrates Drop’s scheduled wake-up capability so this app can wake periodically and pull leads from an external source (API, inbox, or CRM). Connect a real pull source — along with any settings and API secrets — in code with your AI agent once your data sources are known.",
 		InputJSON:   `{"email":"digest@acme.io","company":"Daily Digest Check","seat_count":5}`,
 	})
 

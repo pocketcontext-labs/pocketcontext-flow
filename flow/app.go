@@ -119,35 +119,67 @@ func (a *App) DropManifest() ([]byte, error) {
 		return nil, err
 	}
 	doc := struct {
-		Schema   string   `json:"schema"`
-		App      string   `json:"app"`
-		Version  string   `json:"version"`
-		HTTPPort int      `json:"http_port"`
-		HookPort int      `json:"hook_port"`
-		Health   string   `json:"health"`
-		Hooks    []string `json:"hooks"`
-		Requires []string `json:"requires"`
-		Optional []string `json:"optional"`
-		Minimum  struct {
+		Schema            string   `json:"schema"`
+		App               string   `json:"app"`
+		DisplayName       string   `json:"display_name,omitempty"`
+		Summary           string   `json:"summary,omitempty"`
+		Version           string   `json:"version"`
+		EnvContract       string   `json:"env_contract,omitempty"`
+		ReadinessPath     string   `json:"readiness_path,omitempty"`
+		IdentityLoginPath string   `json:"identity_login_path,omitempty"`
+		HTTPPort          int      `json:"http_port"`
+		HookPort          int      `json:"hook_port"`
+		Health            string   `json:"health"`
+		Hooks             []string `json:"hooks"`
+		Requires          []string `json:"requires"`
+		Optional          []string `json:"optional"`
+		Minimum           struct {
 			MemoryMiB   int `json:"memory_mib"`
 			CPUQuarters int `json:"cpu_quarters"`
 			DiskMiB     int `json:"disk_mib"`
 		} `json:"minimum"`
 	}{
-		Schema:   "drop.manifest/v1",
-		App:      a.Slug,
-		Version:  a.Version,
-		HTTPPort: a.HTTPPort,
-		HookPort: a.HookPort,
-		Health:   "tcp",
-		Hooks:    []string{"suspend", "resume", "terminate"},
-		Requires: []string{"persistent_volume", "verified_owner_email", "sign_in_email"},
-		Optional: []string{"platform_backup_v1", "cron_webhook_v1"},
+		Schema:            "drop.manifest/v1",
+		App:               a.Slug,
+		DisplayName:       cleanManifestText(a.Name, 80),
+		Summary:           cleanManifestText(a.Description, 200),
+		Version:           a.Version,
+		EnvContract:       "drop/v2",
+		ReadinessPath:     "/up",
+		IdentityLoginPath: dropIdentityLoginPath,
+		HTTPPort:          a.HTTPPort,
+		HookPort:          a.HookPort,
+		Health:            "tcp",
+		Hooks:             []string{"suspend", "resume", "terminate"},
+		Requires:          []string{"persistent_volume", "verified_owner_email", "sign_in_email"},
+		Optional:          []string{"platform_backup_v1", "cron_webhook_v1", "identity_login_v1"},
 	}
 	doc.Minimum.MemoryMiB = a.MinMemoryMB
 	doc.Minimum.CPUQuarters = 1
 	doc.Minimum.DiskMiB = a.MinDiskMB
 	return json.Marshal(doc)
+}
+
+func cleanManifestText(raw string, maxBytes int) string {
+	s := strings.Map(func(r rune) rune {
+		if r == 0 || r == '\r' || r == '\n' {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= maxBytes {
+		return s
+	}
+	// Truncate on UTF-8 rune boundaries so len(out) <= maxBytes.
+	var b strings.Builder
+	for _, r := range s {
+		if b.Len()+len(string(r)) > maxBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // Validate checks manifest fields, workflow DAG, triggers, cron expressions, and secret declarations.
@@ -283,7 +315,7 @@ func (a *App) RunCLI(args []string) error {
 	}
 
 	ownerEmail := os.Getenv("DROP_OWNER_EMAIL")
-	hostname := os.Getenv("NIBRUN_HOSTNAME")
+	hostname := firstEnv("DROP_DOMAIN", "NIBRUN_HOSTNAME")
 	origin := ""
 	if *local {
 		if ownerEmail == "" {
@@ -298,29 +330,40 @@ func (a *App) RunCLI(args []string) error {
 	defer stop()
 
 	return a.serve(ctx, serveConfig{
-		DataDir:    dataDir,
-		HTTPAddr:   addr,
-		Local:      *local,
-		LocalAuth:  *localAuth,
-		OwnerEmail: ownerEmail,
-		Origin:     origin,
-		HookPort:   envInt("NIBRUN_HOOK_PORT", a.HookPort),
-		HookToken:  os.Getenv("NIBRUN_HOOK_TOKEN"),
+		DataDir:       dataDir,
+		HTTPAddr:      addr,
+		Local:         *local,
+		LocalAuth:     *localAuth,
+		OwnerEmail:    ownerEmail,
+		Origin:        origin,
+		HookPort:      envInt("NIBRUN_HOOK_PORT", a.HookPort),
+		HookToken:     os.Getenv("NIBRUN_HOOK_TOKEN"),
+		AppID:         strings.TrimSpace(os.Getenv("DROP_APP_ID")),
+		IdentityLogin: firstEnv("DROP_IDENTITY_LOGIN", "POCKETCONTEXT_IDENTITY_LOGIN"),
+		ManageURL:     sanitizeExternalHTTPSURL(os.Getenv("DROP_APP_MANAGE_URL")),
+		SupportURL:    sanitizeExternalHTTPSURL(os.Getenv("DROP_APP_SUPPORT_URL")),
 	})
 }
 
 type serveConfig struct {
-	DataDir    string
-	HTTPAddr   string
-	Local      bool
-	LocalAuth  bool
-	OwnerEmail string
-	Origin     string
-	HookPort   int
-	HookToken  string
+	DataDir       string
+	HTTPAddr      string
+	Local         bool
+	LocalAuth     bool
+	OwnerEmail    string
+	Origin        string
+	HookPort      int
+	HookToken     string
+	AppID         string
+	IdentityLogin string
+	ManageURL     string
+	SupportURL    string
 }
 
 func (a *App) serve(ctx context.Context, cfg serveConfig) error {
+	if !cfg.Local {
+		applyDropMemoryLimit()
+	}
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
 		return err
@@ -350,6 +393,14 @@ func (a *App) serve(ctx context.Context, cfg serveConfig) error {
 	auth, err := newAuthManager(st, cfg.Local, cfg.LocalAuth, cfg.OwnerEmail, cfg.Origin)
 	if err != nil {
 		return err
+	}
+	auth.appName = a.Name
+	if !cfg.Local && cfg.IdentityLogin != "" {
+		idLogin, err := parseDropIdentityLogin(cfg.IdentityLogin, cfg.AppID, cfg.Origin)
+		if err != nil {
+			return fmt.Errorf("configure Drop SSO: %w", err)
+		}
+		auth.identity = idLogin
 	}
 
 	// Recover interrupted runs and due timers on startup (v1->v2 safe).
@@ -430,7 +481,7 @@ func (a *App) serve(ctx context.Context, cfg serveConfig) error {
 	// Start primary HTTP server (UI + API + Webhooks + Auth + MCP).
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           newHTTPServer(a, eng, auth, a.uiFS, cfg.Local),
+		Handler:           newHTTPServer(a, eng, auth, a.uiFS, cfg.Local, cfg.ManageURL, cfg.SupportURL),
 		ReadHeaderTimeout: 15 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -478,4 +529,21 @@ func envInt(name string, def int) int {
 		return def
 	}
 	return n
+}
+
+func firstEnv(names ...string) string {
+	for _, n := range names {
+		if v := strings.TrimSpace(os.Getenv(n)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func sanitizeExternalHTTPSURL(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 512 || !strings.HasPrefix(s, "https://") || strings.ContainsAny(s, " \t\r\n\x00") {
+		return ""
+	}
+	return s
 }

@@ -1,4 +1,4 @@
-import type { StepRunRecord, WorkflowDef } from '../types';
+import type { StepRunRecord, WorkflowDef } from "../types";
 
 interface Props {
   workflow: WorkflowDef;
@@ -7,33 +7,71 @@ interface Props {
   onSelectStep: (id: string) => void;
 }
 
-const NODE_W = 196;
-const NODE_H = 66;
-const GAP_X = 76;
-const GAP_Y = 30;
+const NODE_W = 212;
+const NODE_H = 68;
+const GAP_X = 128;
+const GAP_Y = 32;
 const PAD = 24;
 
-function statusColors(status?: string): { fill: string; stroke: string; badge: string; label: string } {
+function statusColors(status?: string): {
+  fill: string;
+  stroke: string;
+  badge: string;
+  label: string;
+} {
   switch (status) {
-    case 'completed':
-      return { fill: '#f0fdf4', stroke: '#16a34a', badge: '#15803d', label: 'Done' };
-    case 'running':
-      return { fill: '#eff6ff', stroke: '#2563eb', badge: '#2563eb', label: 'Running' };
-    case 'waiting_approval':
-      return { fill: '#fffbeb', stroke: '#d97706', badge: '#b45309', label: 'Approval' };
-    case 'waiting_timer':
-      return { fill: '#f5f3ff', stroke: '#7c3aed', badge: '#6d28d9', label: 'Waiting' };
-    case 'failed':
-      return { fill: '#fef2f2', stroke: '#dc2626', badge: '#b91c1c', label: 'Failed' };
-    case 'needs_attention':
-      return { fill: '#fff7ed', stroke: '#ea580c', badge: '#c2410c', label: 'Attention' };
+    case "completed":
+      return {
+        fill: "var(--pc-accent-soft)",
+        stroke: "var(--pc-accent)",
+        badge: "var(--pc-accent)",
+        label: "Done",
+      };
+    case "running":
+      return {
+        fill: "var(--pc-info-soft)",
+        stroke: "var(--pc-info)",
+        badge: "var(--pc-info)",
+        label: "Running",
+      };
+    case "waiting_approval":
+      return {
+        fill: "var(--pc-review-soft)",
+        stroke: "var(--pc-review)",
+        badge: "var(--pc-review)",
+        label: "Review",
+      };
+    case "waiting_timer":
+      return {
+        fill: "var(--pc-purple-soft)",
+        stroke: "var(--pc-purple)",
+        badge: "var(--pc-purple)",
+        label: "Waiting",
+      };
+    case "failed":
+    case "needs_attention":
+      return {
+        fill: "var(--pc-danger-soft)",
+        stroke: "var(--pc-danger)",
+        badge: "var(--pc-danger)",
+        label: status === "failed" ? "Failed" : "Attention",
+      };
     default:
-      return { fill: '#ffffff', stroke: '#cbd5e1', badge: '#64748b', label: 'Idle' };
+      return {
+        fill: "var(--pc-surface)",
+        stroke: "var(--pc-border-strong)",
+        badge: "var(--pc-text-muted)",
+        label: "Idle",
+      };
   }
 }
 
-export function FlowGraph({ workflow, stepRuns, selectedStepId, onSelectStep }: Props) {
-  // Compute layered topological ranks (BFS from entry step).
+export function FlowGraph({
+  workflow,
+  stepRuns,
+  selectedStepId,
+  onSelectStep,
+}: Props) {
   const rank = new Map<string, number>();
   rank.set(workflow.entry_step_id, 0);
   let changed = true;
@@ -57,7 +95,10 @@ export function FlowGraph({ workflow, stepRuns, selectedStepId, onSelectStep }: 
   }
 
   const maxCol = Math.max(0, ...Array.from(columns.keys()));
-  const maxRows = Math.max(1, ...Array.from(columns.values()).map((c) => c.length));
+  const maxRows = Math.max(
+    1,
+    ...Array.from(columns.values()).map((c) => c.length),
+  );
 
   const pos = new Map<string, { x: number; y: number }>();
   for (let c = 0; c <= maxCol; c++) {
@@ -82,13 +123,38 @@ export function FlowGraph({ workflow, stepRuns, selectedStepId, onSelectStep }: 
   }
 
   return (
-    <div className="graph-wrap">
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: 'block' }}>
+    <div className="overflow-x-auto rounded-lg border border-[var(--pc-border)] bg-[var(--pc-bg)] p-2">
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${width} ${height}`}
+        className="block mx-auto"
+      >
         <defs>
-          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
+          <marker
+            id="flow-arrow"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--pc-text-muted)" />
+          </marker>
+          <marker
+            id="flow-arrow-active"
+            viewBox="0 0 10 10"
+            refX="9"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--pc-accent)" />
           </marker>
         </defs>
+
         {workflow.edges.map((e, i) => {
           const from = pos.get(e.from);
           const to = pos.get(e.to);
@@ -98,27 +164,49 @@ export function FlowGraph({ workflow, stepRuns, selectedStepId, onSelectStep }: 
           const x2 = to.x;
           const y2 = to.y + NODE_H / 2;
           const cx = (x1 + x2) / 2;
-          const active = byStep.get(e.from)?.status === 'completed' && byStep.has(e.to);
+          const active =
+            byStep.get(e.from)?.status === "completed" && byStep.has(e.to);
+          const labelX = cx;
+          const labelY = (y1 + y2) / 2;
+          const pillW = e.label ? Math.max(54, e.label.length * 6.8 + 16) : 0;
+          const pillH = 20;
           return (
             <g key={`${e.from}-${e.to}-${i}`}>
               <path
                 d={`M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`}
                 fill="none"
-                stroke={active ? '#2563eb' : '#cbd5e1'}
-                strokeWidth={active ? 2.5 : 2}
-                markerEnd="url(#arrow)"
+                stroke={active ? "var(--pc-accent)" : "var(--pc-border-strong)"}
+                strokeWidth={active ? 2.25 : 1.75}
+                markerEnd={
+                  active ? "url(#flow-arrow-active)" : "url(#flow-arrow)"
+                }
               />
               {e.label && (
-                <text
-                  x={cx}
-                  y={(y1 + y2) / 2 - 6}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight="600"
-                  fill="#475569"
-                >
-                  {e.label}
-                </text>
+                <g transform={`translate(${labelX}, ${labelY})`}>
+                  <rect
+                    x={-pillW / 2}
+                    y={-pillH / 2}
+                    width={pillW}
+                    height={pillH}
+                    rx="10"
+                    fill="var(--pc-surface)"
+                    stroke={
+                      active ? "var(--pc-accent)" : "var(--pc-border-strong)"
+                    }
+                    strokeWidth="1"
+                  />
+                  <text
+                    x="0"
+                    y="0"
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize="11"
+                    fontWeight="600"
+                    fill={active ? "var(--pc-accent)" : "var(--pc-text-muted)"}
+                  >
+                    {e.label}
+                  </text>
+                </g>
               )}
             </g>
           );
@@ -135,24 +223,37 @@ export function FlowGraph({ workflow, stepRuns, selectedStepId, onSelectStep }: 
               key={s.id}
               transform={`translate(${p.x}, ${p.y})`}
               onClick={() => onSelectStep(s.id)}
-              style={{ cursor: 'pointer' }}
+              className="cursor-pointer"
             >
               <rect
                 width={NODE_W}
                 height={NODE_H}
-                rx="11"
+                rx="10"
                 fill={c.fill}
-                stroke={selected ? '#1d4ed8' : c.stroke}
-                strokeWidth={selected ? 2.5 : 1.75}
+                stroke={selected ? "var(--pc-accent)" : c.stroke}
+                strokeWidth={selected ? 2.5 : 1.5}
               />
-              <text x="12" y="25" fontSize="13" fontWeight="700" fill="#0f172a">
-                {s.label.length > 22 ? s.label.slice(0, 21) + '…' : s.label}
+              <text
+                x="12"
+                y="26"
+                fontSize="13"
+                fontWeight="600"
+                fill="var(--pc-text)"
+              >
+                {s.label.length > 22 ? s.label.slice(0, 21) + "…" : s.label}
               </text>
-              <text x="12" y="45" fontSize="11" fill="#64748b">
+              <text x="12" y="47" fontSize="11" fill="var(--pc-text-muted)">
                 {s.id}
               </text>
-              <text x={NODE_W - 12} y="45" textAnchor="end" fontSize="11" fontWeight="700" fill={c.badge}>
-                {sr ? c.label : s.side_effect ? 'Action' : 'Step'}
+              <text
+                x={NODE_W - 12}
+                y="47"
+                textAnchor="end"
+                fontSize="11"
+                fontWeight="600"
+                fill={c.badge}
+              >
+                {sr ? c.label : s.side_effect ? "Action" : "Step"}
               </text>
             </g>
           );
