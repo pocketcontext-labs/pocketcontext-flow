@@ -869,7 +869,8 @@ func (s *httpServer) renderMCPOAuthConsentPage(w http.ResponseWriter, r *http.Re
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem; background: var(--bg); color: var(--text); font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
   .card { width: min(440px, 100%%); background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 1.75rem; display: flex; flex-direction: column; gap: 1rem; box-shadow: 0 12px 32px rgba(0,0,0,0.08); }
-  .brand { font-weight: 700; font-size: 0.9rem; letter-spacing: -0.01em; color: var(--accent); }
+  .brand { display: inline-flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 0.9rem; letter-spacing: -0.01em; color: var(--accent); line-height: 1.2; }
+  .brand svg { display: block; flex-shrink: 0; }
   .badge { width: fit-content; padding: 0.2rem 0.6rem; border-radius: 999px; font-size: 0.72rem; font-weight: 600; background: var(--soft); color: var(--accent); }
   h1 { margin: 0; font-size: 1.25rem; line-height: 1.3; letter-spacing: -0.02em; }
   .meta, .desc, .foot { margin: 0; font-size: 0.875rem; line-height: 1.55; color: var(--muted); }
@@ -891,7 +892,7 @@ func (s *httpServer) renderMCPOAuthConsentPage(w http.ResponseWriter, r *http.Re
 </head>
 <body>
   <main class="card">
-    <div class="brand">PocketContext Flow</div>
+    <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true"><rect x="2" y="2" width="28" height="28" rx="8" fill="var(--accent)" /><circle cx="10" cy="10" r="3" fill="var(--accent-text)" /><circle cx="22" cy="10" r="3" fill="var(--accent-text)" opacity="0.72" /><circle cx="22" cy="22" r="3" fill="var(--accent-text)" /><path d="M13 10h6M10 13v5a4 4 0 0 0 4 4h5" stroke="var(--accent-text)" stroke-width="2.2" fill="none" stroke-linecap="round" /></svg><span>PocketContext Flow</span></div>
     %s
   </main>
 </body>
