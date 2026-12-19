@@ -132,7 +132,7 @@ export const helpContent: Record<HelpTopic, HelpEntry> = {
   "webhook-secret": {
     name: "Webhook Signing Secret",
     question: "Why does a webhook need a signing secret?",
-    what: "The signing secret is a shared password used to verify the X-Flow-Signature HMAC header on incoming webhook requests so strangers on the internet cannot trigger your workflow.",
+    what: "The signing secret is a shared password used to verify the X-PocketContext-Signature (or X-Flow-Signature) HMAC-SHA256 header on incoming webhook requests from PocketContext Sites, Forms, or custom senders so strangers on the internet cannot trigger your workflow.",
     action:
       "Click Generate to create a strong secret automatically (it copies to your clipboard once) and paste the same secret into your webhook sender.",
   },
