@@ -693,6 +693,15 @@ func (s *Store) ListRunsByStatuses(statuses ...string) ([]RunRecord, error) {
 	return out, nil
 }
 
+// HasChildRun reports whether another run was already forked (replayed) from parentRunID.
+func (s *Store) HasChildRun(parentRunID string) (bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE parent_run_id = ?`, parentRunID).Scan(&n)
+	return n > 0, err
+}
+
 // StepRuns CRUD
 func (s *Store) UpsertStepRun(sr StepRunRecord) error {
 	spilledIn, err := s.SpillPayload(sr.Input)

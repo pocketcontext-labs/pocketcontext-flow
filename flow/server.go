@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -498,7 +499,16 @@ func (s *httpServer) apiEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *httpServer) apiListRuns(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")
-	runs, err := s.eng.store.ListRuns(60, status)
+	limit := 60
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	runs, err := s.eng.store.ListRuns(limit, status)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -544,23 +554,7 @@ func (s *httpServer) apiRunSubroutes(w http.ResponseWriter, r *http.Request, res
 			writeError(w, http.StatusNotFound, "run not found")
 			return
 		}
-		steps, _ := s.eng.store.ListStepRuns(runID)
-		substeps, _ := s.eng.store.ListSubSteps(runID)
-		logs, _ := s.eng.store.ListLogs(runID)
-		allAppr, _ := s.eng.store.ListApprovals("")
-		var runAppr []any
-		for _, a := range allAppr {
-			if a.RunID == runID {
-				runAppr = append(runAppr, a)
-			}
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"run":       run,
-			"steps":     steps,
-			"substeps":  substeps,
-			"logs":      logs,
-			"approvals": runAppr,
-		})
+		writeJSON(w, http.StatusOK, s.buildRedactedRunDetail(run))
 		return
 	}
 	if len(parts) == 2 && parts[1] == "replay" && r.Method == http.MethodPost {
@@ -584,16 +578,21 @@ func (s *httpServer) apiRunSubroutes(w http.ResponseWriter, r *http.Request, res
 		return
 	}
 	if len(parts) == 2 && parts[1] == "cancel" && r.Method == http.MethodPost {
-		if err := s.eng.store.UpdateRun(runID, "cancelled", "", "cancelled by owner", nil, s.eng.clock.Now(), true); err != nil {
+		run, err := s.eng.store.GetRun(runID)
+		if err != nil || run == nil {
+			writeError(w, http.StatusNotFound, "run not found")
+			return
+		}
+		if err := s.eng.store.UpdateRun(runID, "cancelled", run.CurrentStepID, "cancelled by owner", nil, s.eng.clock.Now(), true); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		s.eng.broadcast("run.updated", runID)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "run_id": runID})
 		return
 	}
 	if len(parts) == 2 && parts[1] == "ai-bundle" && r.Method == http.MethodGet {
-		bundle, err := s.buildAIBundle(runID)
+		bundle, err := s.buildAIBundle(s.mcpOrigin(r), runID)
 		if err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
 			return
@@ -604,7 +603,66 @@ func (s *httpServer) apiRunSubroutes(w http.ResponseWriter, r *http.Request, res
 	writeError(w, http.StatusNotFound, "not found")
 }
 
-func (s *httpServer) buildAIBundle(runID string) (map[string]any, error) {
+func (s *httpServer) buildRedactedRunDetail(run *store.RunRecord) map[string]any {
+	steps, _ := s.eng.store.ListStepRuns(run.ID)
+	substeps, _ := s.eng.store.ListSubSteps(run.ID)
+	logs, _ := s.eng.store.ListLogs(run.ID)
+	allAppr, _ := s.eng.store.ListApprovals("")
+	var runAppr []any
+	for _, a := range allAppr {
+		if a.RunID == run.ID {
+			runAppr = append(runAppr, a)
+		}
+	}
+	redactedLogs := make([]map[string]any, 0, len(logs))
+	for _, l := range logs {
+		redactedLogs = append(redactedLogs, map[string]any{
+			"id":         l.ID,
+			"run_id":     l.RunID,
+			"step_id":    l.StepID,
+			"level":      l.Level,
+			"message":    s.eng.RedactText(l.Message),
+			"created_at": l.CreatedAt,
+		})
+	}
+	redactedSteps := make([]map[string]any, 0, len(steps))
+	for _, sr := range steps {
+		entry := map[string]any{
+			"id":          sr.ID,
+			"run_id":      sr.RunID,
+			"step_id":     sr.StepID,
+			"status":      sr.Status,
+			"attempt":     sr.Attempt,
+			"error":       s.eng.RedactText(sr.Error),
+			"started_at":  sr.StartedAt,
+			"finished_at": sr.FinishedAt,
+		}
+		if len(sr.Input) > 0 {
+			entry["input"] = json.RawMessage(s.eng.RedactText(string(sr.Input)))
+		}
+		if len(sr.Output) > 0 {
+			entry["output"] = json.RawMessage(s.eng.RedactText(string(sr.Output)))
+		}
+		redactedSteps = append(redactedSteps, entry)
+	}
+	runCopy := *run
+	runCopy.Error = s.eng.RedactText(runCopy.Error)
+	if len(runCopy.Input) > 0 {
+		runCopy.Input = json.RawMessage(s.eng.RedactText(string(runCopy.Input)))
+	}
+	if len(runCopy.Output) > 0 {
+		runCopy.Output = json.RawMessage(s.eng.RedactText(string(runCopy.Output)))
+	}
+	return map[string]any{
+		"run":       runCopy,
+		"steps":     redactedSteps,
+		"substeps":  substeps,
+		"logs":      redactedLogs,
+		"approvals": runAppr,
+	}
+}
+
+func (s *httpServer) buildAIBundle(origin, runID string) (map[string]any, error) {
 	run, err := s.eng.store.GetRun(runID)
 	if err != nil || run == nil {
 		return nil, fmt.Errorf("run %q not found", runID)
@@ -635,18 +693,42 @@ func (s *httpServer) buildAIBundle(runID string) (map[string]any, error) {
 			"at":      l.CreatedAt,
 		})
 	}
-	prompt := fmt.Sprintf(
-		"Fix PocketContext Flow app %q (workflow %q, graph_version %s). Run %s ended with status %q on step %q: %s.\nSave the failing step input fixture below to testdata/fixtures/%s.json, write a reproducing flowtest test, fix the Go step handler, run `go test -race ./...`, and redeploy.",
-		s.app.Slug, s.app.Workflow.ID, run.GraphVersion, run.ID, run.Status, run.CurrentStepID, s.eng.RedactText(run.Error), run.ID,
-	)
+	mcpURL := "/mcp"
+	if strings.TrimSpace(origin) != "" {
+		mcpURL = strings.TrimRight(origin, "/") + "/mcp"
+	}
+	redactedErr := s.eng.RedactText(run.Error)
+	stepArg := ""
+	if run.CurrentStepID != "" {
+		stepArg = fmt.Sprintf(`, step_id="%s"`, run.CurrentStepID)
+	}
+	prompt := strings.Join([]string{
+		"Investigate this PocketContext Flow workflow run failure, identify the root cause, and recommend the fix and recovery steps before making any live changes.",
+		"",
+		"## Failed Workflow Run",
+		fmt.Sprintf("- Workflow app: %s (`%s`, v%s, graph `%s`)", s.app.Name, s.app.Slug, s.app.Version, run.GraphVersion),
+		fmt.Sprintf("- Flow MCP: %s", mcpURL),
+		fmt.Sprintf("- Run ID: `%s`", run.ID),
+		fmt.Sprintf("- Status: %s", run.Status),
+		fmt.Sprintf("- Step: `%s`", run.CurrentStepID),
+		fmt.Sprintf("- Error (secrets redacted): %s", redactedErr),
+		"",
+		"## Investigation checklist",
+		fmt.Sprintf("1. If connected via Flow MCP (%s), inspect live run details using `flow_get_run` (run_id=%q), `flow_error_bundle` (run_id=%q), and `flow_overview`.", mcpURL, run.ID, run.ID),
+		"2. If also connected to Drop MCP, inspect `drop_read` (`status`, `events`, `inbox`) for this app to check runtime health or recent deployments.",
+		"3. Explain the likely root cause (input schema mismatch, workflow code bug, upstream API error, or setting/secret configuration) and write a local `flowtest` regression test if a code change is needed.",
+		fmt.Sprintf("4. Recommend concrete recovery steps (settings update, code fix + redeploy, or partial replay via `flow_replay_run`(run_id=%q%s) without duplicating completed earlier steps). Do not run mutating or live actions until I confirm.", run.ID, stepArg),
+	}, "\n")
 	return map[string]any{
 		"app":            s.app.Slug,
+		"app_name":       s.app.Name,
 		"app_version":    s.app.Version,
+		"mcp_url":        mcpURL,
 		"workflow_id":    run.WorkflowID,
 		"graph_version":  run.GraphVersion,
 		"run_id":         run.ID,
 		"status":         run.Status,
-		"error":          s.eng.RedactText(run.Error),
+		"error":          redactedErr,
 		"failed_step":    failedStep,
 		"logs":           redactedLogs,
 		"prompt_for_ai":  prompt,

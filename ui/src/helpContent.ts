@@ -76,9 +76,9 @@ export const helpContent: Record<HelpTopic, HelpEntry> = {
   fix: {
     name: "AI & MCP",
     question: "What is the AI & MCP page?",
-    what: "AI & MCP lets you connect your AI assistant (Claude, ChatGPT, Antigravity, Codex) with OAuth 2.1 + Drop Single Sign-On, or copy secret-redacted Error Bundles for failed runs.",
+    what: "AI & MCP lets you connect your AI assistant (Claude, ChatGPT, Antigravity, Codex) with OAuth 2.1 + Drop Single Sign-On, or copy ready-to-paste AI investigation prompts for failed runs.",
     action:
-      "Copy the MCP address into your assistant and approve access in one click — no static API tokens needed. You can disconnect any assistant anytime.",
+      "Copy a prompt for any failed run (with MCP tool hints and secret-redacted context) or connect your assistant via the MCP address below.",
   },
   "get-started": {
     name: "Getting started",
@@ -158,11 +158,11 @@ export const helpContent: Record<HelpTopic, HelpEntry> = {
       "On/off switches save immediately. For numbers and text fields, click Save changes at the bottom of the card when you’re done.",
   },
   "error-bundle": {
-    name: "Error Bundle (Secrets Redacted)",
-    question: "What is inside an Error Bundle?",
-    what: "An Error Bundle is a portable JSON snapshot of a failed run: the failing step, exact input payload, error message, logs, and graph version — with all secret values automatically scrubbed.",
+    name: "AI Investigation Prompt (Secrets Redacted)",
+    question: "What is inside the copied prompt?",
+    what: "The prompt gives your AI agent everything it needs to diagnose a failed run: Flow and Drop MCP tool hints (so an already-connected assistant can inspect live state), the failing step, input payload, error message, logs, and graph version — with all secret values automatically scrubbed.",
     action:
-      "Click Copy Error Bundle and paste it into your coding agent (Antigravity, Claude Code, Codex) so it can write a local regression test and fix the bug.",
+      "Click Copy prompt and paste it straight into Antigravity, Claude, ChatGPT, or Codex to diagnose the root cause, write a local regression test, and recover cleanly.",
   },
   mcp: {
     name: "Connect an assistant (OAuth 2.1 MCP)",

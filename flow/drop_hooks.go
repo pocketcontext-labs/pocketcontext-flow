@@ -73,6 +73,10 @@ func (h *dropHookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.handleBackupRestore(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/control/restore-status":
 		h.handleRestoreStatus(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/control/inbox":
+		h.handleInboxGet(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/control/inbox/action":
+		h.handleInboxAction(w, r)
 	case r.Method == http.MethodGet && r.URL.Path == "/status":
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":            true,
@@ -123,6 +127,11 @@ func (h *dropHookHandler) handleLifecycle(w http.ResponseWriter, r *http.Request
 			"error": err.Error(),
 		})
 		return
+	}
+	if h.eng.inboxPusher != nil {
+		pushCtx, pushCancel := context.WithTimeout(r.Context(), 1500*time.Millisecond)
+		_ = h.eng.inboxPusher.PushNow(pushCtx, false)
+		pushCancel()
 	}
 	if event == "suspend" {
 		// Reopen engine before returning 200 so Firecracker snapshot wake serves immediately.

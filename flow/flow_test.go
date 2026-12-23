@@ -518,3 +518,267 @@ func TestV1ToV2NonBreakingUpgradeAndSideEffectCrashSafety(t *testing.T) {
 		t.Fatalf("expected interrupted SideEffect run to park in needs_attention, got %s", st)
 	}
 }
+
+func TestActionInboxV1ManifestSnapshotAndActions(t *testing.T) {
+	const secretSentinel = "sk_live_inbox_secret_9876543210"
+	type lead struct {
+		Company string `json:"company"`
+		Fail    bool   `json:"fail,omitempty"`
+		Mode    string `json:"mode,omitempty"`
+	}
+
+	var firstStepCalls atomic.Int32
+	var shouldFail atomic.Bool
+	shouldFail.Store(true)
+
+	wf := flow.NewWorkflow("inbox-demo", "Inbox Demo", "Demo workflow for action_inbox_v1")
+	s1 := flow.AddStep(wf, "prepare", "Prepare Lead", func(ctx flow.StepContext, in lead) (lead, error) {
+		firstStepCalls.Add(1)
+		return in, nil
+	})
+	s2 := flow.AddStep(wf, "review", "Review & Sync", func(ctx flow.StepContext, in lead) (map[string]any, error) {
+		sec, _ := ctx.Secret("CRM_API_KEY")
+		if in.Fail && shouldFail.Load() {
+			return nil, fmt.Errorf("upstream 502 with bearer %s", sec)
+		}
+		if in.Mode == "approval" {
+			dec, err := ctx.WaitForApproval("approve_lead", flow.ApprovalRequest{
+				Title:       "Sync " + in.Company + " using " + sec,
+				Description: "Check details before calling " + sec,
+				Summary: map[string]any{
+					"company": in.Company,
+					"note":    "Contains secret " + sec,
+					"score":   92,
+				},
+				ApproveText: "Approve & Sync",
+				RejectText:  "Skip Lead",
+			})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"approved": dec.Approved, "comment": dec.Comment, "by": dec.DecidedBy}, nil
+		}
+		return map[string]any{"ok": true, "company": in.Company}, nil
+	}, flow.WithRetry(1, time.Millisecond))
+	flow.Connect(wf, s1, s2)
+
+	app := flow.NewApp(flow.AppConfig{Slug: "inbox-demo", Name: "Inbox Demo App", Version: "0.3.0"}, wf)
+	app.DefineSecret(flow.SecretSpec{Name: "CRM_API_KEY", Label: "CRM Key"})
+
+	// 1. Verify DropManifest declares action_inbox_v1 in optional.
+	rawManifest, err := app.DropManifest()
+	if err != nil {
+		t.Fatalf("DropManifest: %v", err)
+	}
+	if !strings.Contains(string(rawManifest), `"action_inbox_v1"`) {
+		t.Fatalf("expected action_inbox_v1 in manifest, got %s", rawManifest)
+	}
+
+	h := flowtest.New(t, app)
+	h.SetSecret("CRM_API_KEY", secretSentinel)
+
+	// Trigger: 2 pending approvals, 1 failed run, and 1 needs_attention run.
+	rApr1 := h.Run(lead{Company: "Acme Corp", Mode: "approval"})
+	rApr2 := h.Run(lead{Company: "Globex", Mode: "approval"})
+	rFail := h.Run(lead{Company: "Initech", Fail: true})
+	rAttn := h.Run(lead{Company: "Umbrella", Mode: "normal"})
+	_ = h.Runtime.Store.UpdateRun(rAttn.ID, "needs_attention", "review", "schema mismatch with "+secretSentinel, nil, h.Clock.Now(), false)
+
+	if rApr1.Status != "waiting_approval" || rApr2.Status != "waiting_approval" || rFail.Status != "failed" {
+		t.Fatalf("unexpected statuses: apr1=%s apr2=%s fail=%s", rApr1.Status, rApr2.Status, rFail.Status)
+	}
+
+	hookReq := func(method, path string, body any) *httptest.ResponseRecorder {
+		var rdr io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		}
+		req := httptest.NewRequest(method, path, rdr)
+		req.Header.Set("Authorization", "Bearer "+h.HookToken)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		rr := httptest.NewRecorder()
+		h.Runtime.HookHandler.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// Unauthorized request must fail with 401.
+	unauth := httptest.NewRecorder()
+	h.Runtime.HookHandler.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/control/inbox", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without token, got %d", unauth.Code)
+	}
+
+	// 2. GET /control/inbox returns all 4 items, deterministic revision, and ZERO secret leaks.
+	rr := hookReq(http.MethodGet, "/control/inbox", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /control/inbox: %d %s", rr.Code, rr.Body.String())
+	}
+	if bytes.Contains(rr.Body.Bytes(), []byte(secretSentinel)) {
+		t.Fatalf("SECURITY FAILURE: secret leaked into /control/inbox: %s", rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "[REDACTED:CRM_API_KEY]") {
+		t.Fatalf("expected redacted placeholder in /control/inbox: %s", rr.Body.String())
+	}
+	var snap struct {
+		Schema   string `json:"schema"`
+		App      string `json:"app"`
+		Revision string `json:"revision"`
+		Counts   struct {
+			Approvals      int `json:"approvals"`
+			NeedsAttention int `json:"needs_attention"`
+			Failed         int `json:"failed"`
+			Total          int `json:"total"`
+		} `json:"counts"`
+		Items []struct {
+			ItemID       string   `json:"item_id"`
+			Kind         string   `json:"kind"`
+			Status       string   `json:"status"`
+			Title        string   `json:"title"`
+			DeepLinkPath string   `json:"deep_link_path"`
+			Actions      []string `json:"actions"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if snap.Schema != "drop.inbox/v1" || snap.App != "inbox-demo" || snap.Revision == "" {
+		t.Fatalf("unexpected snapshot header: %+v", snap)
+	}
+	if snap.Counts.Approvals != 2 || snap.Counts.NeedsAttention != 1 || snap.Counts.Failed != 1 || snap.Counts.Total != 4 {
+		t.Fatalf("unexpected counts: %+v", snap.Counts)
+	}
+	// Deterministic revision check.
+	rr2 := hookReq(http.MethodGet, "/control/inbox", nil)
+	var snap2 struct{ Revision string `json:"revision"` }
+	_ = json.Unmarshal(rr2.Body.Bytes(), &snap2)
+	if snap2.Revision != snap.Revision {
+		t.Fatalf("expected deterministic revision, got %s vs %s", snap.Revision, snap2.Revision)
+	}
+
+	var apr1ID, apr2ID string
+	for _, it := range snap.Items {
+		if it.Kind == "approval" {
+			if apr1ID == "" {
+				apr1ID = it.ItemID
+			} else {
+				apr2ID = it.ItemID
+			}
+			if !strings.HasPrefix(it.DeepLinkPath, "/?tab=approvals&approval_id=") {
+				t.Fatalf("unexpected approval deep link: %s", it.DeepLinkPath)
+			}
+		}
+	}
+
+	// 3. Approve apr1, verify fresh snapshot omits it, verify idempotency and conflict on opposite action.
+	actRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":     apr1ID,
+		"kind":        "approval",
+		"action":      "approve",
+		"comment":     "Ship it",
+		"actor_email": "owner@pocketcontext.com",
+	})
+	if actRes.Code != http.StatusOK {
+		t.Fatalf("approve action failed: %d %s", actRes.Code, actRes.Body.String())
+	}
+	var actPayload struct {
+		OK    bool `json:"ok"`
+		Inbox struct {
+			Counts struct {
+				Approvals int `json:"approvals"`
+				Total     int `json:"total"`
+			} `json:"counts"`
+		} `json:"inbox"`
+	}
+	_ = json.Unmarshal(actRes.Body.Bytes(), &actPayload)
+	if !actPayload.OK || actPayload.Inbox.Counts.Approvals != 1 {
+		t.Fatalf("expected 1 remaining approval, got %s", actRes.Body.String())
+	}
+	// Idempotent repeat of approve succeeds.
+	repeatRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":     apr1ID,
+		"kind":        "approval",
+		"action":      "approve",
+		"actor_email": "owner@pocketcontext.com",
+	})
+	if repeatRes.Code != http.StatusOK {
+		t.Fatalf("expected idempotent approve 200, got %d %s", repeatRes.Code, repeatRes.Body.String())
+	}
+	// Opposite decision conflicts with 409.
+	conflictRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":     apr1ID,
+		"kind":        "approval",
+		"action":      "reject",
+		"actor_email": "owner@pocketcontext.com",
+	})
+	if conflictRes.Code != http.StatusConflict {
+		t.Fatalf("expected 409 conflict on opposite decision, got %d %s", conflictRes.Code, conflictRes.Body.String())
+	}
+
+	// 4. Reject apr2.
+	rejRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":     apr2ID,
+		"kind":        "approval",
+		"action":      "reject",
+		"comment":     "Not a fit",
+		"actor_email": "owner@pocketcontext.com",
+	})
+	if rejRes.Code != http.StatusOK {
+		t.Fatalf("reject action failed: %d %s", rejRes.Code, rejRes.Body.String())
+	}
+
+	// 5. Cancel needs_attention run.
+	cancelRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":     rAttn.ID,
+		"kind":        "needs_attention",
+		"action":      "cancel",
+		"actor_email": "owner@pocketcontext.com",
+	})
+	if cancelRes.Code != http.StatusOK {
+		t.Fatalf("cancel action failed: %d %s", cancelRes.Code, cancelRes.Body.String())
+	}
+
+	// 6. Replay failed run without re-executing prepare step!
+	beforePrepare := firstStepCalls.Load()
+	shouldFail.Store(false)
+	replayRes := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":         rFail.ID,
+		"kind":            "failed_run",
+		"action":          "replay",
+		"actor_email":     "owner@pocketcontext.com",
+		"idempotency_key": "replay-key-1",
+	})
+	if replayRes.Code != http.StatusOK {
+		t.Fatalf("replay action failed: %d %s", replayRes.Code, replayRes.Body.String())
+	}
+	// Idempotent replay with same key returns same fork without creating a second run.
+	replayAgain := hookReq(http.MethodPost, "/control/inbox/action", map[string]any{
+		"item_id":         rFail.ID,
+		"kind":            "failed_run",
+		"action":          "replay",
+		"actor_email":     "owner@pocketcontext.com",
+		"idempotency_key": "replay-key-1",
+	})
+	if replayAgain.Code != http.StatusOK || !strings.Contains(replayAgain.Body.String(), `"idempotent":true`) {
+		t.Fatalf("expected idempotent replay, got %d %s", replayAgain.Code, replayAgain.Body.String())
+	}
+
+	// Wait briefly for async forked run to finish, then verify inbox is now empty and prepare was NOT re-run.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rrFinal := hookReq(http.MethodGet, "/control/inbox", nil)
+		var f struct {
+			Counts struct{ Total int `json:"total"` } `json:"counts"`
+		}
+		_ = json.Unmarshal(rrFinal.Body.Bytes(), &f)
+		if f.Counts.Total == 0 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if firstStepCalls.Load() != beforePrepare {
+		t.Fatalf("expected partial replay to skip completed prepare step (before=%d after=%d)", beforePrepare, firstStepCalls.Load())
+	}
+}

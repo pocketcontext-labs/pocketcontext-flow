@@ -49,8 +49,9 @@ type engine struct {
 	baseCtx  context.Context
 	cancel   context.CancelFunc
 
-	subMu sync.Mutex
-	subs  map[chan UIEvent]struct{}
+	subMu       sync.Mutex
+	subs        map[chan UIEvent]struct{}
+	inboxPusher *inboxPusher
 }
 
 func newEngine(app *App, st *store.Store, v *vault.Vault, om *vault.OAuthManager, clk Clock) *engine {
@@ -92,6 +93,12 @@ func (e *engine) broadcast(typ, runID string) {
 		}
 	}
 	e.subMu.Unlock()
+	if e.inboxPusher != nil {
+		switch typ {
+		case "approval.created", "approval.resolved", "run.updated", "run.completed":
+			e.inboxPusher.Trigger()
+		}
+	}
 }
 
 func (e *engine) setDraining(draining, paused bool) {

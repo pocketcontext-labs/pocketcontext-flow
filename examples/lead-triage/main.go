@@ -223,7 +223,7 @@ func buildApp() *flow.App {
 	app := flow.NewApp(flow.AppConfig{
 		Slug:        "lead-triage",
 		Name:        "Lead Triage",
-		Version:     "0.1.0",
+		Version:     "0.3.0",
 		Description: "Score incoming sales leads, approve high-value outreach, and sync to your CRM.",
 	}, wf)
 

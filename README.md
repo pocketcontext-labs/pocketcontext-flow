@@ -10,8 +10,8 @@ Instead of maintaining a 400-connector runtime and wrestling with brittle visual
 - **Local-First → Drop Remote:** Run `./my-flow --local` with zero login friction on `http://127.0.0.1:8080`. Deploy the exact same binary to PocketContext Drop where Drop provides owner email sign-in (`verified_owner_email` + `sign_in_email` over vsock `51006`).
 - **In-App Secrets & Live Settings:** Non-technical users paste API keys or connect OAuth2 accounts right inside the **Setup** tab (AES-256-GCM encrypted with a volume-local `.vault.key`, write-only, with *"Test Connection"* buttons). Editable prompts/thresholds update live without recompiling.
 - **Durable Execution & v1 → v2 Upgrade Safety:** Checkpointed steps, `flow.SubStep`, durable `ctx.Sleep`, Human-in-the-Loop `ctx.WaitForApproval`, automatic payload blob spill (`> 16 KiB`), partial replay (*"Retry from this step"*), `SideEffect` crash protection, and safe `needs_attention` quarantine on incompatible v2 schema changes.
-- **Native Drop Capabilities:** Implements `drop.manifest/v1`, `/hooks/suspend|resume|terminate`, `cron_webhook_v1` (`/control/cron`), and `platform_backup_v1` (`/control/backup`, `/control/restore`, `/control/restore-status`).
-- **Fix with AI Loop:** 1-click secret-redacted Error Bundle export + built-in read-only Diagnostic MCP endpoint (`POST /mcp`).
+- **Native Drop Capabilities:** Implements `drop.manifest/v1`, `/hooks/suspend|resume|terminate`, `cron_webhook_v1` (`/control/cron`), `platform_backup_v1` (`/control/backup`, `/control/restore`, `/control/restore-status`), `identity_login_v1`, and `action_inbox_v1` (`/control/inbox`, `/control/inbox/action`, plus event-driven real-time push over Drop host services).
+- **Fix with AI Loop:** 1-click secret-redacted **Copy prompt** (with Flow & Drop MCP tool hints and embedded error bundle) + built-in OAuth 2.1 MCP endpoint (`POST /mcp`).
 
 ## Quick Start
 

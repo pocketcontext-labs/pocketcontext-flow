@@ -152,7 +152,7 @@ func (a *App) DropManifest() ([]byte, error) {
 		Health:            "tcp",
 		Hooks:             []string{"suspend", "resume", "terminate"},
 		Requires:          []string{"persistent_volume", "verified_owner_email", "sign_in_email"},
-		Optional:          []string{"platform_backup_v1", "cron_webhook_v1", "identity_login_v1"},
+		Optional:          []string{"platform_backup_v1", "cron_webhook_v1", "identity_login_v1", "action_inbox_v1"},
 	}
 	doc.Minimum.MemoryMiB = a.MinMemoryMB
 	doc.Minimum.CPUQuarters = 1
@@ -406,6 +406,18 @@ func (a *App) serve(ctx context.Context, cfg serveConfig) error {
 	// Recover interrupted runs and due timers on startup (v1->v2 safe).
 	if err := eng.RecoverOnBoot(false); err != nil {
 		log.Printf("[PocketContext Flow] boot recovery warning: %v", err)
+	}
+
+	// Start event-driven Drop Action Inbox pusher when running on Drop with
+	// NibRunner's loopback host-services channel enabled.
+	if !cfg.Local {
+		if pushEndpoint := detectInboxPushEndpoint(); pushEndpoint != "" {
+			eng.inboxPusher = newInboxPusher(pushEndpoint, func() (inboxSnapshot, error) {
+				return buildInboxSnapshot(a, eng)
+			})
+			eng.inboxPusher.Start(ctx)
+			defer eng.inboxPusher.Wait()
+		}
 	}
 
 	// Background timer ticker (wakes due durable Sleeps while VM or local process is awake).

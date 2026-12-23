@@ -145,14 +145,37 @@ export function App() {
   const [loginBusy, setLoginBusy] = useState(false);
   const ssoHandledRef = useRef(false);
 
-  const [tab, setTab] = useState<Tab>("activity");
+  const [tab, setTab] = useState<Tab>(() => {
+    if (typeof window === "undefined") return "activity";
+    const p = new URLSearchParams(window.location.search);
+    const t = p.get("tab");
+    if (t === "approvals") return "approvals";
+    if (t === "runs" || t === "activity") return "activity";
+    if (t === "setup") return "setup";
+    if (t === "fix") return "fix";
+    if (t === "guide") return "guide";
+    if (p.get("approval_id")) return "approvals";
+    return "activity";
+  });
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [runs, setRuns] = useState<RunRecord[]>([]);
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("run_id");
+  });
   const [runDetail, setRunDetail] = useState<RunDetail | null>(null);
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [approvals, setApprovals] = useState<ApprovalRecord[]>([]);
-  const [focusApprovalId, setFocusApprovalId] = useState<string | null>(null);
+  const [focusApprovalId, setFocusApprovalId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return new URLSearchParams(window.location.search).get("approval_id");
+  });
+  const deepLinkAppliedRef = useRef<boolean>(
+    typeof window !== "undefined" &&
+      (new URLSearchParams(window.location.search).has("tab") ||
+        new URLSearchParams(window.location.search).has("approval_id") ||
+        new URLSearchParams(window.location.search).has("run_id")),
+  );
   const [guideTopic, setGuideTopic] = useState<HelpTopic | null>(null);
 
   // Run now dialog
@@ -178,7 +201,9 @@ export function App() {
   const settingsInitializedRef = useRef(false);
 
   // AI & MCP state
+  const [aiPromptText, setAiPromptText] = useState("");
   const [aiBundleText, setAiBundleText] = useState("");
+  const [copiedPromptRunId, setCopiedPromptRunId] = useState<string | null>(null);
   const [mcpConnections, setMcpConnections] = useState<
     { id: string; name: string; created: number; expires: number }[]
   >([]);
@@ -228,6 +253,138 @@ export function App() {
     }
   }, []);
 
+  const buildRunAgentPrompt = useCallback(
+    (
+      run: {
+        id: string;
+        status: string;
+        current_step_id?: string;
+        trigger_kind?: string;
+        trigger_id?: string;
+        created_at?: string;
+        error?: string;
+      },
+      bundle?: Record<string, unknown>,
+    ): string => {
+      const origin =
+        typeof window !== "undefined" &&
+        window.location.origin &&
+        window.location.origin !== "null"
+          ? window.location.origin
+          : "";
+      const mcpURL = origin ? `${origin}/mcp` : "/mcp";
+      const stepDef = appInfo?.workflow.steps.find(
+        (s) => s.id === run.current_step_id,
+      );
+      const stepLabel =
+        stepDef?.label && stepDef.label !== run.current_step_id
+          ? ` (${stepDef.label})`
+          : "";
+      const statusLabel =
+        run.status === "needs_attention"
+          ? "Needs attention (paused safely)"
+          : "Failed";
+
+      const lines: string[] = [
+        "Investigate this PocketContext Flow workflow run failure, identify the root cause, and recommend the fix and recovery steps before making any live changes.",
+        "",
+        "## Failed Workflow Run",
+      ];
+      if (appInfo) {
+        lines.push(
+          `- Workflow app: ${appInfo.name} (\`${appInfo.slug}\`, v${appInfo.version}, graph \`${appInfo.graph_version}\`)`,
+        );
+      }
+      if (origin) {
+        lines.push(`- Flow instance: ${origin} (MCP: ${mcpURL})`);
+      }
+      lines.push(
+        `- Run ID: \`${run.id}\``,
+        `- Status: ${run.status} (${statusLabel})`,
+      );
+      if (run.current_step_id) {
+        lines.push(`- Step: \`${run.current_step_id}\`${stepLabel}`);
+      }
+      if (run.trigger_kind) {
+        lines.push(
+          `- Trigger: ${run.trigger_kind}${run.trigger_id ? ` (${run.trigger_id})` : ""}`,
+        );
+      }
+      if (run.created_at) {
+        lines.push(`- Started at: ${run.created_at}`);
+      }
+      if (run.error) {
+        const errFence = run.error.includes("```") ? "````" : "```";
+        lines.push(
+          "",
+          "## Error (secrets redacted)",
+          `${errFence}text`,
+          run.error,
+          errFence,
+        );
+      }
+      if (bundle) {
+        const bundleJSON = JSON.stringify(bundle, null, 2);
+        const fence = bundleJSON.includes("```") ? "````" : "```";
+        lines.push(
+          "",
+          "## Error bundle (secrets redacted)",
+          `${fence}json`,
+          bundleJSON,
+          fence,
+        );
+      }
+      const stepArg = run.current_step_id
+        ? `, step_id="${run.current_step_id}"`
+        : "";
+      lines.push(
+        "",
+        "## Investigation checklist",
+        `1. If connected via Flow MCP (${mcpURL}), inspect live run details using \`flow_get_run\` (run_id="${run.id}"), \`flow_error_bundle\` (run_id="${run.id}"), and \`flow_overview\` (or use the redacted error bundle included above).`,
+        "2. If also connected to Drop MCP, inspect `drop_read` (`status`, `events`, `inbox`) for this app to check runtime health or recent deployments.",
+        "3. Explain the likely root cause (input schema mismatch, workflow code bug, upstream API error, or setting/secret configuration) and write a local `flowtest` regression test if a code change is needed.",
+        `4. Recommend concrete recovery steps (settings update, code fix + redeploy, or partial replay via \`flow_replay_run\`(run_id="${run.id}"${stepArg}) without duplicating completed earlier steps). Do not run mutating or live actions until I confirm.`,
+      );
+      return lines.join("\n");
+    },
+    [appInfo],
+  );
+
+  const copyRunPrompt = useCallback(
+    async (run: {
+      id: string;
+      status: string;
+      current_step_id?: string;
+      trigger_kind?: string;
+      trigger_id?: string;
+      created_at?: string;
+      error?: string;
+    }) => {
+      const b = await api.getAIBundle(run.id);
+      const bundleJSON = JSON.stringify(b, null, 2);
+      const prompt = buildRunAgentPrompt(run, b);
+      setAiBundleText(bundleJSON);
+      setAiPromptText(prompt);
+      setCopiedPromptRunId(run.id);
+      window.setTimeout(() => {
+        setCopiedPromptRunId((cur) => (cur === run.id ? null : cur));
+      }, 1800);
+      try {
+        await navigator.clipboard?.writeText(prompt);
+        notify(
+          "Prompt copied",
+          "Includes MCP tool hints and secret-redacted error context.",
+        );
+      } catch {
+        notify(
+          "Prompt ready",
+          "Clipboard unavailable — copy the prompt from the panel below.",
+        );
+      }
+    },
+    [buildRunAgentPrompt, notify],
+  );
+
   const loadAll = useCallback(async () => {
     try {
       const [info, runsRes, apprRes, connRes] = await Promise.all([
@@ -265,7 +422,7 @@ export function App() {
       if (!selectedRunId && runsRes.runs?.length) {
         setSelectedRunId(runsRes.runs[0].id);
       }
-      if (!info.setup_summary.complete && runsRes.runs?.length === 0) {
+      if (!deepLinkAppliedRef.current && !info.setup_summary.complete && runsRes.runs?.length === 0) {
         setTab("setup");
       }
     } catch {
@@ -1245,15 +1402,17 @@ export function App() {
                               <Button
                                 variant="secondary"
                                 size="sm"
-                                onClick={async () => {
-                                  const b = await api.getAIBundle(
-                                    runDetail.run.id,
-                                  );
-                                  setAiBundleText(JSON.stringify(b, null, 2));
-                                  selectTab("fix");
-                                }}
+                                onClick={() => void copyRunPrompt(runDetail.run)}
                               >
-                                <Sparkles size={14} /> Fix with AI
+                                {copiedPromptRunId === runDetail.run.id ? (
+                                  <>
+                                    <Check size={14} /> Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={14} /> Copy prompt
+                                  </>
+                                )}
                               </Button>
                             )}
                           </div>
@@ -1919,13 +2078,13 @@ export function App() {
                 <div>
                   <h2 className="text-base font-semibold flex items-center gap-2">
                     <Sparkles size={16} className="text-[var(--pc-accent)]" />
-                    Fix Failed Runs (Error Bundles)
+                    Fix Failed Runs
                     <Help topic="error-bundle" />
                   </h2>
                   <p className="text-xs text-[var(--pc-text-muted)] mt-1">
-                    Export a secret-redacted error bundle for any failed or
-                    paused run and paste it into your coding agent to reproduce
-                    locally and redeploy.
+                    Copy a ready-to-paste investigation prompt for any failed or
+                    paused run — with Flow &amp; Drop MCP tool hints and
+                    secret-redacted error context.
                   </p>
                 </div>
 
@@ -1955,18 +2114,18 @@ export function App() {
                           <Button
                             variant="primary"
                             size="sm"
-                            onClick={async () => {
-                              const b = await api.getAIBundle(r.id);
-                              const txt = JSON.stringify(b, null, 2);
-                              setAiBundleText(txt);
-                              void navigator.clipboard?.writeText(txt);
-                              notify(
-                                "Error bundle copied",
-                                "Secrets have been redacted.",
-                              );
-                            }}
+                            aria-label={`Copy prompt for ${r.id}`}
+                            onClick={() => void copyRunPrompt(r)}
                           >
-                            <Copy size={13} /> Copy Error Bundle
+                            {copiedPromptRunId === r.id ? (
+                              <>
+                                <Check size={13} /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={13} /> Copy prompt
+                              </>
+                            )}
                           </Button>
                         </div>
                         {r.error && (
@@ -1979,24 +2138,40 @@ export function App() {
                   </div>
                 )}
 
-                {aiBundleText && (
+                {aiPromptText && (
                   <div className="space-y-2 pt-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2">
                       <strong className="text-xs">
-                        Exported Bundle (Secrets Redacted)
+                        Agent Investigation Prompt (Secrets Redacted)
                       </strong>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(aiBundleText);
-                          notify("Copied JSON");
-                        }}
-                      >
-                        <Copy size={13} /> Copy JSON
-                      </Button>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(aiPromptText);
+                            notify("Prompt copied");
+                          }}
+                        >
+                          <Copy size={13} /> Copy prompt
+                        </Button>
+                        {aiBundleText && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(aiBundleText);
+                              notify("Copied raw JSON");
+                            }}
+                          >
+                            <Copy size={13} /> Raw JSON
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                    <pre className="pc-code max-h-80">{aiBundleText}</pre>
+                    <pre className="pc-code max-h-80 whitespace-pre-wrap">
+                      {aiPromptText}
+                    </pre>
                   </div>
                 )}
               </section>
@@ -2123,7 +2298,8 @@ export function App() {
                     </strong>
                     <code>flow_update_settings</code>,{" "}
                     <code>flow_set_secret</code>, <code>flow_test_secret</code>,{" "}
-                    <code>flow_delete_secret</code>
+                    <code>flow_delete_secret</code>,{" "}
+                    <code>flow_disconnect_oauth</code>
                   </div>
                 </div>
 

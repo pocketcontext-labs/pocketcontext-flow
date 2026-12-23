@@ -339,59 +339,7 @@ func (s *httpServer) dispatchMCPTool(ctx context.Context, r *http.Request, email
 		if err != nil || run == nil {
 			return nil, false, fmt.Errorf("run %q not found", args.RunID)
 		}
-		steps, _ := s.eng.store.ListStepRuns(args.RunID)
-		substeps, _ := s.eng.store.ListSubSteps(args.RunID)
-		logs, _ := s.eng.store.ListLogs(args.RunID)
-		allAppr, _ := s.eng.store.ListApprovals("")
-		var runAppr []any
-		for _, a := range allAppr {
-			if a.RunID == args.RunID {
-				runAppr = append(runAppr, a)
-			}
-		}
-		redactedLogs := make([]map[string]any, 0, len(logs))
-		for _, l := range logs {
-			redactedLogs = append(redactedLogs, map[string]any{
-				"id":         l.ID,
-				"step_id":    l.StepID,
-				"level":      l.Level,
-				"message":    s.eng.RedactText(l.Message),
-				"created_at": l.CreatedAt,
-			})
-		}
-		redactedSteps := make([]map[string]any, 0, len(steps))
-		for _, sr := range steps {
-			entry := map[string]any{
-				"step_id":     sr.StepID,
-				"status":      sr.Status,
-				"attempt":     sr.Attempt,
-				"error":       s.eng.RedactText(sr.Error),
-				"started_at":  sr.StartedAt,
-				"finished_at": sr.FinishedAt,
-			}
-			if len(sr.Input) > 0 {
-				entry["input"] = json.RawMessage(s.eng.RedactText(string(sr.Input)))
-			}
-			if len(sr.Output) > 0 {
-				entry["output"] = json.RawMessage(s.eng.RedactText(string(sr.Output)))
-			}
-			redactedSteps = append(redactedSteps, entry)
-		}
-		runCopy := *run
-		runCopy.Error = s.eng.RedactText(runCopy.Error)
-		if len(runCopy.Input) > 0 {
-			runCopy.Input = json.RawMessage(s.eng.RedactText(string(runCopy.Input)))
-		}
-		if len(runCopy.Output) > 0 {
-			runCopy.Output = json.RawMessage(s.eng.RedactText(string(runCopy.Output)))
-		}
-		return map[string]any{
-			"run":       runCopy,
-			"steps":     redactedSteps,
-			"substeps":  substeps,
-			"logs":      redactedLogs,
-			"approvals": runAppr,
-		}, false, nil
+		return s.buildRedactedRunDetail(run), false, nil
 
 	case "flow_error_bundle":
 		var args struct {
@@ -400,7 +348,7 @@ func (s *httpServer) dispatchMCPTool(ctx context.Context, r *http.Request, email
 		if err := json.Unmarshal(rawArgs, &args); err != nil || strings.TrimSpace(args.RunID) == "" {
 			return nil, false, fmt.Errorf("run_id is required")
 		}
-		out, err := s.buildAIBundle(args.RunID)
+		out, err := s.buildAIBundle(s.mcpOrigin(r), args.RunID)
 		return out, false, err
 
 	case "flow_start_run":
@@ -450,7 +398,7 @@ func (s *httpServer) dispatchMCPTool(ctx context.Context, r *http.Request, email
 		if err != nil || run == nil {
 			return nil, false, fmt.Errorf("run %q not found", args.RunID)
 		}
-		if err := s.eng.store.UpdateRun(args.RunID, "cancelled", "", "cancelled via mcp", nil, s.eng.clock.Now(), true); err != nil {
+		if err := s.eng.store.UpdateRun(args.RunID, "cancelled", run.CurrentStepID, "cancelled via mcp", nil, s.eng.clock.Now(), true); err != nil {
 			return nil, false, err
 		}
 		s.eng.broadcast("run.updated", args.RunID)
