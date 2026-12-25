@@ -57,9 +57,9 @@ Before delivering or uploading to Drop, ALWAYS run:
 ## 4. Deploy to PocketContext Drop
 
 Using Drop MCP (`drop_write`) or CLI:
-1. Request a one-time upload link (`developer.build_upload` for a new app, or `developer.upload_link` for an update).
+1. Request a one-time upload link (`builder.build_upload` for a new app, or `builder.upload_link` for an update).
 2. Upload the static binary: `curl -fT bin/workflow-linux-amd64 '<upload_url>'`.
-3. Create or deploy the app (`developer.build_create` / `developer.deploy`).
+3. Create or deploy the app (`builder.build_create` / `builder.deploy`).
 4. Tell the user to open their Drop HTTPS URL, sign in with their 6-digit email code, and complete the **Setup** checklist inside the app.
 5. If the workflow uses `AddCron(...)` or long `ctx.Sleep(...)` waits, optionally create a Drop `schedule.create` pointing to the cron job ID (or `job: "tick"` every 5 minutes to wake sleeping timers).
 

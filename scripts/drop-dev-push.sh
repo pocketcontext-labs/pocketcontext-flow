@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast developer iteration helper: build a static linux/amd64 PocketContext Flow
 # binary (default: ./examples/lead-triage) and PUT it to a one-time Drop upload
-# URL (from developer.build_upload or developer.upload_link).
+# URL (from builder.build_upload or builder.upload_link).
 # Never prints the upload URL or token.
 set -euo pipefail
 cd "$(dirname "$0")/.."
