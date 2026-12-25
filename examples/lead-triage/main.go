@@ -158,7 +158,7 @@ func buildApp() *flow.App {
 
 		// External CRM sync (optional live HTTP target configured in Settings + CRM_API_KEY in Setup).
 		crmURL := strings.TrimSpace(ctx.SettingString("crm_webhook_url"))
-		crmRecord := "crm_sim_" + ctx.IdempotencyKey()[5:13]
+		crmRecord := "crm_sim_" + shortIdempSuffix(ctx.IdempotencyKey())
 		if crmURL != "" {
 			apiKey, err := ctx.Secret("CRM_API_KEY")
 			if err != nil {
@@ -186,7 +186,7 @@ func buildApp() *flow.App {
 			if res.StatusCode >= 300 {
 				return TriageResult{}, fmt.Errorf("CRM returned HTTP %d", res.StatusCode)
 			}
-			crmRecord = "crm_synced_" + ctx.IdempotencyKey()[5:13]
+			crmRecord = "crm_synced_" + shortIdempSuffix(ctx.IdempotencyKey())
 		}
 
 		ctx.Log("info", "Synced high-value lead to CRM", "crm_record", crmRecord)
@@ -223,7 +223,7 @@ func buildApp() *flow.App {
 	app := flow.NewApp(flow.AppConfig{
 		Slug:        "lead-triage",
 		Name:        "Lead Triage",
-		Version:     "0.3.0",
+		Version:     "0.3.1",
 		Description: "Score incoming sales leads, approve high-value outreach, and sync to your CRM.",
 	}, wf)
 
@@ -317,7 +317,7 @@ func buildApp() *flow.App {
 	app.DefineSetting(flow.SettingSpec{
 		Name:        "require_approval",
 		Label:       "Require Human Approval",
-		Description: "Pause high-value leads for your click in Activity before syncing to CRM.",
+		Description: "Pause high-value leads for your review in Approvals before syncing to CRM.",
 		Kind:        flow.SettingBool,
 		Default:     true,
 	})
@@ -344,6 +344,17 @@ func buildApp() *flow.App {
 	})
 
 	return app
+}
+
+func shortIdempSuffix(key string) string {
+	s := strings.TrimPrefix(strings.TrimSpace(key), "flow_")
+	if len(s) > 8 {
+		return s[:8]
+	}
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
 
 func main() {

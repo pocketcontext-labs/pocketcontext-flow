@@ -40,9 +40,9 @@ fi
 
 mkdir -p bin
 binary="bin/$(basename "$pkg")-linux-amd64"
+CGO_ENABLED=0 go run "$pkg" --validate >/dev/null
+CGO_ENABLED=0 go run "$pkg" --drop-manifest >/dev/null
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$binary" "$pkg" >&2
-"$binary" --validate >/dev/null
-"$binary" --drop-manifest >/dev/null
 ls -lh "$binary" >&2
 
 curl "${curl_args[@]}" -T "$binary" "$upload_url"

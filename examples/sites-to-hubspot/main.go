@@ -245,7 +245,7 @@ func buildApp() *flow.App {
 			if res.StatusCode >= 300 {
 				return SyncResult{}, fmt.Errorf("CRM webhook returned HTTP %d", res.StatusCode)
 			}
-			crmRecord := "crm_synced_" + ctx.IdempotencyKey()[5:13]
+			crmRecord := "crm_synced_" + shortIdempSuffix(ctx.IdempotencyKey())
 			ctx.Log("info", "Synced lead to custom CRM webhook", "crm_record", crmRecord)
 			return SyncResult{
 				Source:      in.Source,
@@ -262,7 +262,7 @@ func buildApp() *flow.App {
 		}
 
 		// Destination 3: Safe simulation mode when neither HubSpot nor CRM URL is configured yet.
-		crmRecord := "crm_sim_" + ctx.IdempotencyKey()[5:13]
+		crmRecord := "crm_sim_" + shortIdempSuffix(ctx.IdempotencyKey())
 		ctx.Log("info", "Simulated CRM sync (configure HUBSPOT_TOKEN in Setup or CRM URL in Settings for live sync)", "crm_record", crmRecord)
 		return SyncResult{
 			Source:      in.Source,
@@ -512,7 +512,7 @@ func syncToHubSpot(ctx flow.StepContext, token string, in ScoredLead) (string, e
 	if created.ID != "" {
 		return "hubspot_" + created.ID, nil
 	}
-	return "hubspot_synced_" + ctx.IdempotencyKey()[5:13], nil
+	return "hubspot_synced_" + shortIdempSuffix(ctx.IdempotencyKey()), nil
 }
 
 func splitName(full string) (string, string) {
@@ -533,6 +533,17 @@ func firstString(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+func shortIdempSuffix(key string) string {
+	s := strings.TrimPrefix(strings.TrimSpace(key), "flow_")
+	if len(s) > 8 {
+		return s[:8]
+	}
+	if s == "" {
+		return "unknown"
+	}
+	return s
 }
 
 func main() {

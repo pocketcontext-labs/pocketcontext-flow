@@ -15,10 +15,28 @@ Instead of maintaining a 400-connector runtime and wrestling with brittle visual
 
 ## Quick Start
 
+Run the included Lead Triage demo locally on macOS, Linux, or Windows (no CGO or Node.js required — the embedded UI is pre-built in `ui/dist`):
+
+```sh
+CGO_ENABLED=0 go run ./examples/lead-triage --local
+# Or: make run-example
+# Open http://127.0.0.1:8080
+```
+
+To compile and run a host-native binary locally:
+
+```sh
+make build-example-local
+./bin/lead-triage --local
+```
+
+### Build for PocketContext Drop (`linux/amd64`)
+
+When preparing a static `linux/amd64` ELF binary (< 90 MiB) to upload to PocketContext Drop:
+
 ```sh
 make build-example
-./bin/lead-triage-linux-amd64 --local
-# Open http://127.0.0.1:8080
+# Rebuilds ui/dist, runs --validate and --drop-manifest natively, and outputs bin/lead-triage-linux-amd64
 ```
 
 See [skills/pocketcontext-flow/SKILL.md](skills/pocketcontext-flow/SKILL.md) for the companion Agent Skill.

@@ -14,6 +14,13 @@ interface Props {
   onOpenGuide: () => void;
 }
 
+function formatList(items: string[]): string {
+  if (items.length === 0) return "";
+  if (items.length === 1) return items[0];
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
 /**
  * First-run onboarding card shown at the top of Activity until the user ticks
  * "Don't show this again". Mirrors Drop's Welcome checklist in plain language.
@@ -32,22 +39,104 @@ export default function GetStarted({
 
   const hasRun = runs.length > 0;
   const hasCompletedRun = runs.some((r) => r.status === "completed");
-  const hasWebhookReady =
-    appInfo.webhooks.length > 0 &&
-    appInfo.webhooks.every((wh) => {
-      if (!wh.secret_name) return true;
-      return Boolean(
-        appInfo.secrets.find((s) => s.name === wh.secret_name)?.configured,
-      );
-    });
+  const hasExamples = Boolean(appInfo.manual?.examples?.length);
+
+  const hasWebhooks = appInfo.webhooks.length > 0;
+  const hasCrons = appInfo.crons.length > 0;
+  const hasSecrets = appInfo.secrets.length > 0;
+  const hasOAuth = appInfo.oauth2.length > 0;
+  const hasSettings = appInfo.settings.length > 0;
+
+  const requiredSecretsReady = appInfo.setup_summary.complete;
+  const webhookSecretsReady = appInfo.webhooks.every((wh) => {
+    if (!wh.secret_name) return true;
+    return Boolean(
+      appInfo.secrets.find((s) => s.name === wh.secret_name)?.configured,
+    );
+  });
+  const oauthReady = appInfo.oauth2.every((o) => o.connected);
+  const isSetupReady =
+    requiredSecretsReady && webhookSecretsReady && oauthReady;
+
+  const setupTitle = (() => {
+    if (hasWebhooks || hasCrons) {
+      if (hasSettings) return "Connect triggers & live settings";
+      if (hasSecrets || hasOAuth) return "Connect triggers & credentials";
+      return "Configure triggers";
+    }
+    if (hasSecrets || hasOAuth) {
+      return hasSettings
+        ? "Add connections & live settings"
+        : "Connect external accounts";
+    }
+    if (hasSettings) return "Tune live workflow settings";
+    return "Review workflow setup";
+  })();
+
+  const setupSummary = (() => {
+    if (!isSetupReady) {
+      const missing: string[] = [];
+      if (!requiredSecretsReady) {
+        const remaining = Math.max(
+          1,
+          appInfo.setup_summary.required_total -
+            appInfo.setup_summary.required_ready,
+        );
+        missing.push(
+          `add ${remaining} required ${remaining === 1 ? "secret" : "secrets"}`,
+        );
+      }
+      if (!webhookSecretsReady) {
+        missing.push("set a webhook signing secret to accept inbound events");
+      }
+      if (!oauthReady) {
+        missing.push("connect your OAuth account");
+      }
+      const extras =
+        hasCrons && hasSettings
+          ? " You can also manage schedules and live settings there anytime."
+          : hasCrons
+            ? " You can also manage recurring schedules there anytime."
+            : hasSettings
+              ? " You can also tune live settings there anytime."
+              : "";
+      return `Open Setup to ${formatList(missing)}.${extras}`;
+    }
+
+    const readyLead =
+      hasWebhooks && hasCrons
+        ? "Your webhook and schedule triggers are ready."
+        : hasWebhooks
+          ? "Your inbound webhook is ready to accept events."
+          : hasCrons
+            ? "Scheduled runs are configured and ready."
+            : hasSecrets || hasOAuth
+              ? "Your required connections are configured and ready."
+              : "No extra credentials or external triggers are required to run this workflow.";
+
+    const followUp =
+      hasSettings && (hasSecrets || hasOAuth)
+        ? " You can update connections or tune live settings anytime in Setup."
+        : hasSettings
+          ? " You can tune live settings anytime in Setup."
+          : hasSecrets || hasOAuth
+            ? " You can update connections anytime in Setup."
+            : hasWebhooks || hasCrons
+              ? " You can review trigger details anytime in Setup."
+              : "";
+
+    return `${readyLead}${followUp}`;
+  })();
 
   const steps = [
     {
       title: "Try a sample run",
       done: hasRun,
       summary: hasRun
-        ? `You’ve run ${runs.length} ${runs.length === 1 ? "execution" : "executions"}. Click any run below to see how it flowed across the map.`
-        : "Click Run Now and pick a sample preset to watch this automation score, branch, and log every step live.",
+        ? `You’ve run ${runs.length} ${runs.length === 1 ? "execution" : "executions"}. Click any run below to inspect its path and logs on the Workflow Map.`
+        : hasExamples
+          ? "Click Run Now and pick a sample preset to watch each step execute, branch, and log live on the Workflow Map."
+          : "Click Run Now with sample JSON input to watch each step execute and log live on the Workflow Map.",
       ctaLabel: hasRun ? "Run another test" : "Run Now",
       onClick: onRunNow,
       primary: !hasRun,
@@ -56,25 +145,25 @@ export default function GetStarted({
       title:
         approvals.length > 0
           ? `Review ${approvals.length} waiting ${approvals.length === 1 ? "item" : "items"}`
-          : "See how manual review works",
+          : "See how approvals work",
       done: hasCompletedRun && approvals.length === 0,
       summary:
         approvals.length > 0
-          ? `${approvals.length} high-value ${approvals.length === 1 ? "item is" : "items are"} paused for your review in Approvals before syncing.`
-          : "High-value items pause for your approval by default, or you can switch Require Human Approval off in Setup.",
-      ctaLabel: approvals.length > 0 ? "Open Approvals" : "Check Setup",
-      onClick: approvals.length > 0 ? onOpenApprovals : onOpenSetup,
+          ? `${approvals.length} ${approvals.length === 1 ? "run is" : "runs are"} paused in Approvals waiting for your decision before continuing.`
+          : hasCompletedRun
+            ? "No runs are waiting for approval right now. Any step that pauses for human review appears in Approvals before continuing."
+            : `Runs that pause for human review appear in Approvals so you can inspect the output and approve or reject before continuing.${hasSettings ? " You can also adjust live behavior anytime in Setup." : ""}`,
+      ctaLabel: approvals.length > 0 ? "Open Approvals" : "View Approvals",
+      onClick: onOpenApprovals,
       primary: hasRun && approvals.length > 0,
     },
     {
-      title: "Connect triggers & live settings",
-      done: hasWebhookReady,
-      summary: hasWebhookReady
-        ? "Your inbound webhook is signed and active. You can also configure schedules in Drop or tune thresholds anytime."
-        : "Set a Webhook Signing Secret to accept real inbound events, add optional API keys, or link Drop schedules.",
+      title: setupTitle,
+      done: isSetupReady,
+      summary: setupSummary,
       ctaLabel: "Open Setup",
       onClick: onOpenSetup,
-      primary: hasRun && approvals.length === 0 && !hasWebhookReady,
+      primary: hasRun && approvals.length === 0 && !isSetupReady,
     },
   ];
 

@@ -33,14 +33,15 @@ my-workflow/
 
 Before delivering or uploading to Drop, ALWAYS run:
 
-1. **Deterministic tests:**
+1. **Deterministic tests (zero-CGO + race detector):**
    ```sh
-   CGO_ENABLED=0 go test -race -v ./...
+   CGO_ENABLED=0 go test -v ./...
+   go test -race ./...
    ```
-2. **Manifest & DAG validation:**
+2. **Manifest & DAG validation (host-native):**
    ```sh
-   go run . --validate
-   go run . --drop-manifest
+   CGO_ENABLED=0 go run . --validate
+   CGO_ENABLED=0 go run . --drop-manifest
    ```
 3. **Static Linux/amd64 build (< 90 MiB):**
    ```sh
@@ -48,10 +49,11 @@ Before delivering or uploading to Drop, ALWAYS run:
    ls -lh bin/workflow-linux-amd64
    file bin/workflow-linux-amd64
    ```
-4. **Local smoke run:**
+4. **Local smoke run (host-native — works on macOS, Linux, and Windows):**
    ```sh
-   ./bin/workflow-linux-amd64 --local --addr 127.0.0.1:8080
+   CGO_ENABLED=0 go run . --local --addr 127.0.0.1:8080
    ```
+   Do not execute `bin/workflow-linux-amd64` directly on macOS, Windows, or ARM hosts — that artifact is cross-compiled for PocketContext Drop's `linux/amd64` microVMs.
    Open `http://127.0.0.1:8080`, configure any keys in **Setup**, and click **Run Now**.
 
 ## 4. Deploy to PocketContext Drop

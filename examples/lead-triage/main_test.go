@@ -99,3 +99,22 @@ func TestLeadTriageStandardBranchAndReplay(t *testing.T) {
 		t.Fatalf("expected replayed run to complete, got %s (err=%s)", replayed.Status, replayed.Error)
 	}
 }
+
+func TestShortIdempSuffix(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"flow_0123456789abcdef", "01234567"},
+		{"flow_abc", "abc"},
+		{"flow_", "unknown"},
+		{"", "unknown"},
+		{"  custom_key_long  ", "custom_k"},
+		{"ab", "ab"},
+	}
+	for _, tc := range cases {
+		if got := shortIdempSuffix(tc.in); got != tc.want {
+			t.Errorf("shortIdempSuffix(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
